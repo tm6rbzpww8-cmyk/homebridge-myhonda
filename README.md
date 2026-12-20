@@ -115,7 +115,7 @@ detect it, request a fresh verification email automatically, and log the same in
 | `enableChargeSwitch` | boolean | `true` | Expose the start/stop charging switch (if supported). |
 | `enableHornSwitch` | boolean | `true` | Expose the horn & lights ("Find My Car") switch (if supported). |
 | `enablePresenceSensor` | boolean | `true` | Expose the away-from-home occupancy sensor. |
-| `vehicles` | array | — | Per-VIN overrides (`vin`, `name`, and any of the `enable*` flags above) if you have multiple vehicles and want different settings per car. |
+| `vehicles` | array | — | Per-VIN overrides (`vin`, `name`, `ignore`, and any of the `enable*` flags above) if you have multiple vehicles and want different settings per car. `ignore: true` stops the plugin checking that car and removes it from HomeKit. |
 
 ## Supported vehicles & limitations
 

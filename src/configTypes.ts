@@ -3,6 +3,7 @@ import { PlatformConfig } from 'homebridge';
 export interface VehicleOverrideConfig {
   vin: string;
   name?: string;
+  ignore?: boolean;
   enableClimateSwitch?: boolean;
   enableChargeSwitch?: boolean;
   enableHornSwitch?: boolean;

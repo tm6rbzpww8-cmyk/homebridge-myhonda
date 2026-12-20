@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file.
 
 _Nothing yet._
 
+## [1.0.2] - 2026-12-20
+
+- Added a per-vehicle "Ignore this vehicle" setting (`vehicles[].ignore`). An ignored car is not
+  polled and is removed from HomeKit; it stays on the Honda account.
+
 ## [1.0.1] - 2026-08-20
 
 - Fixed a live-hardware Climate command-repetition case the 04f9ac6 `RemoteCommandGuard` fix did not

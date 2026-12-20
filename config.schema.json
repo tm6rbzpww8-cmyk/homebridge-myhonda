@@ -95,6 +95,12 @@
               "type": "string",
               "required": false
             },
+            "ignore": {
+              "title": "Ignore this vehicle",
+              "type": "boolean",
+              "description": "Do not check this car or show it in HomeKit.",
+              "required": false
+            },
             "enableClimateSwitch": {
               "title": "Expose climate pre-conditioning switch",
               "type": "boolean",
@@ -144,7 +150,7 @@
         {
           "key": "vehicles",
           "type": "array",
-          "items": ["vehicles[].vin", "vehicles[].name", "vehicles[].enableClimateSwitch", "vehicles[].enableChargeSwitch", "vehicles[].enableHornSwitch", "vehicles[].enablePresenceSensor"]
+          "items": ["vehicles[].vin", "vehicles[].name", "vehicles[].ignore", "vehicles[].enableClimateSwitch", "vehicles[].enableChargeSwitch", "vehicles[].enableHornSwitch", "vehicles[].enablePresenceSensor"]
         }
       ]
     }

@@ -216,9 +216,14 @@ export class MyHondaPlatform implements DynamicPlatformPlugin {
     const seenUuids = new Set<string>();
 
     for (const vehicle of vehicles) {
+      const override = config.vehicles?.find((v) => v.vin?.trim().toUpperCase() === vehicle.vin.toUpperCase());
+      // Left out of seenUuids, so any cached accessory is removed below.
+      if (override?.ignore) {
+        this.log.info('Ignoring Honda vehicle as configured (VIN %s)', redactVin(vehicle.vin));
+        continue;
+      }
       const uuid = this.api.hap.uuid.generate(vehicle.vin);
       seenUuids.add(uuid);
-      const override = config.vehicles?.find((v) => v.vin === vehicle.vin);
       const displayName = override?.name || vehicle.nickname || `${vehicle.modelName} ${vehicle.modelYear}`.trim();
 
       let platformAccessory = this.accessories.get(uuid);
@@ -257,10 +262,10 @@ export class MyHondaPlatform implements DynamicPlatformPlugin {
       this.vehicleAccessories.set(vehicle.vin, vehicleAccessory);
     }
 
-    // Unregister accessories for vehicles no longer on the account.
+    // Unregister accessories for vehicles that are ignored or no longer on the account.
     for (const [uuid, accessory] of this.accessories) {
       if (!seenUuids.has(uuid)) {
-        this.log.info('Removing Honda accessory no longer on the account: %s', accessory.displayName);
+        this.log.info('Removing Honda accessory (ignored or no longer on the account): %s', accessory.displayName);
         this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
         this.accessories.delete(uuid);
       }

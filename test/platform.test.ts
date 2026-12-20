@@ -219,3 +219,39 @@ describe('MyHondaPlatform authentication', () => {
     }
   });
 });
+
+describe('MyHondaPlatform ignored vehicles', () => {
+  const vehicle = (vin: string) => ({
+    vin, nickname: vin, plate: '', modelName: 'Honda e', modelYear: '2020', fuelType: 'E',
+    capabilities: { has: () => false, activeApiKeys: () => [] },
+  });
+
+  it('does not add or poll an ignored vehicle, and removes its cached accessory', async () => {
+    const { api, registered, unregistered } = fakeApi();
+    const getDashboard = jest.fn().mockRejectedValue(new Error('not needed'));
+    HondaApiClient.mockImplementation(() => ({
+      restoreSession: jest.fn().mockResolvedValue(true),
+      getVehicles: jest.fn().mockResolvedValue([vehicle('VINKEEP'), vehicle('VINSKIP')]),
+      getDashboard,
+    }));
+
+    const platform = new MyHondaPlatform(
+      fakeLogger(),
+      { ...VALID_CONFIG, vehicles: [{ vin: ' vinskip ', ignore: true }] },
+      api,
+    );
+    const cached = new PlatformAccessory('Other Honda', uuid.generate('VINSKIP'));
+    platform.configureAccessory(cached as unknown as import('homebridge').PlatformAccessory);
+
+    await (api as unknown as { emit: (e: string) => Promise<void> }).emit('didFinishLaunching');
+    for (let i = 0; i < 3; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    clearInterval((platform as unknown as { pollTimer: ReturnType<typeof setInterval> }).pollTimer);
+
+    expect(getDashboard.mock.calls).toEqual([['VINKEEP']]);
+    expect(registered).toHaveLength(1);
+    expect(unregistered).toHaveLength(1);
+    expect(unregistered[0][2]).toEqual([cached]);
+  });
+});
