@@ -1049,6 +1049,29 @@ describe('VehicleAccessory buttons springing back while Honda is still working (
   });
 });
 
+describe('VehicleAccessory Charge Cable', () => {
+  const warningsAbout = (log: Logger) => (log.warn as jest.Mock).mock.calls.filter(([message]) => /charge cable/i.test(message));
+
+  it('shows Closed (contact detected) when plugged in, whether or not the car is charging', () => {
+    const { platformAccessory, accessory, log } = buildAccessory(makeVehicle({}, FULL_CAPS), fakeClient());
+    const contact = platformAccessory.getService(Service.ContactSensor)!.getCharacteristic(Characteristic.ContactSensorState);
+
+    accessory.applyStatus(evStatus({ plugStatus: 'connected', chargeStatus: 'stopped' }));
+    expect(contact.value).toBe(Characteristic.ContactSensorState.CONTACT_DETECTED);
+    expect(warningsAbout(log)).toHaveLength(0);
+  });
+
+  it('warns once, not on every poll, when Honda uses a wording the plugin does not recognise', () => {
+    const { accessory, log } = buildAccessory(makeVehicle({}, FULL_CAPS), fakeClient());
+
+    accessory.applyStatus(evStatus({ plugStatus: 'unknown', plugStatusRaw: 'something new' }));
+    accessory.applyStatus(evStatus({ plugStatus: 'unknown', plugStatusRaw: 'something new' }));
+
+    expect(warningsAbout(log)).toHaveLength(1);
+    expect(warningsAbout(log)[0]).toContain('something new');
+  });
+});
+
 describe('VehicleAccessory HomeKit service naming', () => {
   // Regression coverage for the "every tile just shows the vehicle name"
   // issue: each service's Name characteristic must be a short, distinct

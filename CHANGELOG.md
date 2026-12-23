@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 _Nothing yet._
 
+## [1.0.4] - 2026-12-23
+
+- Fixed Charge Cable always showing Open: Honda reports "plugged in" (with a space), which the plugin
+  did not recognise. Closed now means plugged in, whether or not the car is charging. Any wording the
+  plugin still does not recognise is logged once as a warning.
+
 ## [1.0.3] - 2026-12-23
 
 - Fixed controls springing back in the Home app while Honda was still working on a command. A tap is

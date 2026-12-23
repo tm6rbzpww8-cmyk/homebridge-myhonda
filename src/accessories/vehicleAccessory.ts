@@ -113,6 +113,7 @@ export class VehicleAccessory {
   private readonly options: VehicleAccessoryOptions;
   private readonly isElectric: boolean;
   private lastStatus?: EvStatus;
+  private lastUnrecognisedPlugStatus?: string;
 
   // One RemoteCommandGuard per writable control — see remoteCommandGuard.ts
   // for why every one of these needs the same in-flight/stale-poll/retry-
@@ -530,6 +531,8 @@ export class VehicleAccessory {
       this.ensureTemperatureService().updateCharacteristic(this.Characteristic.CurrentTemperature, status.cabinTempCelsius);
     }
 
+    this.warnIfPlugStatusUnrecognised(status);
+
     if (status.activeWarnings.length > 0) {
       this.log.warn('%s: active warning lamps: %s', this.logLabel, status.activeWarnings.join(', '));
     }
@@ -544,6 +547,20 @@ export class VehicleAccessory {
       status.plugStatus,
       status.doorsLocked ? 'locked' : 'unlocked',
     );
+  }
+
+  /**
+   * An unrecognised wording makes Charge Cable show Open even when the cable
+   * is in, so say so — once per wording, not on every poll. "unknown" is a
+   * value Honda really sends, not an unrecognised one.
+   */
+  private warnIfPlugStatusUnrecognised(status: EvStatus): void {
+    const raw = status.plugStatusRaw;
+    if (status.plugStatus !== 'unknown' || !raw || raw.trim().toLowerCase() === 'unknown' || raw === this.lastUnrecognisedPlugStatus) {
+      return;
+    }
+    this.lastUnrecognisedPlugStatus = raw;
+    this.log.warn('%s: Honda reported an unrecognised charge cable status "%s"; Charge Cable will show Open', this.logLabel, raw);
   }
 
   private assertCommandOk(result: CommandResult): void {

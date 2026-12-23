@@ -106,4 +106,21 @@ describe('parseEvStatus', () => {
     const status = parseEvStatus({ evStatus: { chargeStatus: 'somethingNew' } });
     expect(status.chargeStatus).toBe('unknown');
   });
+
+  it.each(['plugged in', 'Plugged In', ' plugged_in ', 'plugged-in', 'pluggedIn', 'connected'])(
+    'REGRESSION (live hardware): treats plugStatus %p as connected', (raw) => {
+      // Honda's API says "plugged in", with a space. That was read as
+      // unknown, so Charge Cable always showed Open with the cable in.
+      expect(parseEvStatus({ evStatus: { plugStatus: raw } }).plugStatus).toBe('connected');
+    });
+
+  it.each(['unplugged', 'not plugged', 'disconnected'])('treats plugStatus %p as disconnected', (raw) => {
+    expect(parseEvStatus({ evStatus: { plugStatus: raw } }).plugStatus).toBe('disconnected');
+  });
+
+  it('keeps the original plugStatus wording for diagnostics', () => {
+    const status = parseEvStatus({ evStatus: { plugStatus: 'something new' } });
+    expect(status.plugStatus).toBe('unknown');
+    expect(status.plugStatusRaw).toBe('something new');
+  });
 });

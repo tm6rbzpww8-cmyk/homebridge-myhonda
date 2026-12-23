@@ -19,6 +19,8 @@ export interface EvStatus {
   distanceUnit: DistanceUnit;
   chargeStatus: ChargeStatus;
   plugStatus: PlugStatus;
+  /** Honda's own wording for plugStatus, kept so an unrecognised one can be logged. */
+  plugStatusRaw?: string;
   homeAway: HomeAway;
   chargeLimitHomePercent: number;
   chargeLimitAwayPercent: number;
@@ -77,8 +79,9 @@ function normalizeChargeStatus(raw: string | undefined): ChargeStatus {
   return CHARGE_STATUS_MAP[raw.trim().toLowerCase()] ?? 'unknown';
 }
 
+/** Honda reports "plugged in" / "unplugged" / "unknown"; spacing and punctuation are ignored. */
 function normalizePlugStatus(raw: string | undefined): PlugStatus {
-  const key = (raw ?? '').trim().toLowerCase();
+  const key = (raw ?? '').toLowerCase().replace(/[^a-z]/g, '');
   if (key === 'connected' || key === 'plugged' || key === 'pluggedin' || key === 'plugin') {
     return 'connected';
   }
@@ -146,6 +149,7 @@ export function parseEvStatus(dashboard: RawDashboardResponse): EvStatus {
     distanceUnit,
     chargeStatus: normalizeChargeStatus(ev.chargeStatus),
     plugStatus: normalizePlugStatus(ev.plugStatus),
+    plugStatusRaw: ev.plugStatus,
     homeAway: normalizeHomeAway(ev.homeAway),
     chargeLimitHomePercent: toNumber(ev.chargeLimitHome),
     chargeLimitAwayPercent: toNumber(ev.chargeLimitAway),
