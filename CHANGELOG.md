@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file.
 
 _Nothing yet._
 
+## [1.0.5] - 2026-12-23
+
+- Swapped the Charge Cable states so they read like the charge port door: Open now means plugged in
+  and Closed means unplugged. Any automation based on this sensor needs reversing.
+
 ## [1.0.4] - 2026-12-23
 
 - Fixed Charge Cable always showing Open: Honda reports "plugged in" (with a space), which the plugin

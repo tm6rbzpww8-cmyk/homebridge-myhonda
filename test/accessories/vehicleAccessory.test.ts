@@ -1052,12 +1052,17 @@ describe('VehicleAccessory buttons springing back while Honda is still working (
 describe('VehicleAccessory Charge Cable', () => {
   const warningsAbout = (log: Logger) => (log.warn as jest.Mock).mock.calls.filter(([message]) => /charge cable/i.test(message));
 
-  it('shows Closed (contact detected) when plugged in, whether or not the car is charging', () => {
+  it('reads like the charge port door: Open when plugged in (charging or not), Closed when unplugged', async () => {
     const { platformAccessory, accessory, log } = buildAccessory(makeVehicle({}, FULL_CAPS), fakeClient());
     const contact = platformAccessory.getService(Service.ContactSensor)!.getCharacteristic(Characteristic.ContactSensorState);
 
     accessory.applyStatus(evStatus({ plugStatus: 'connected', chargeStatus: 'stopped' }));
+    expect(contact.value).toBe(Characteristic.ContactSensorState.CONTACT_NOT_DETECTED);
+    expect(await contact.handleGetRequest()).toBe(Characteristic.ContactSensorState.CONTACT_NOT_DETECTED);
+
+    accessory.applyStatus(evStatus({ plugStatus: 'disconnected', chargeStatus: 'stopped' }));
     expect(contact.value).toBe(Characteristic.ContactSensorState.CONTACT_DETECTED);
+    expect(await contact.handleGetRequest()).toBe(Characteristic.ContactSensorState.CONTACT_DETECTED);
     expect(warningsAbout(log)).toHaveLength(0);
   });
 
@@ -1168,7 +1173,7 @@ describe('VehicleAccessory applyStatus', () => {
     expect(battery.getCharacteristic(Characteristic.StatusLowBattery).value).toBe(Characteristic.StatusLowBattery.BATTERY_LEVEL_LOW);
 
     const contact = platformAccessory.getService(Service.ContactSensor)!;
-    expect(contact.getCharacteristic(Characteristic.ContactSensorState).value).toBe(Characteristic.ContactSensorState.CONTACT_DETECTED);
+    expect(contact.getCharacteristic(Characteristic.ContactSensorState).value).toBe(Characteristic.ContactSensorState.CONTACT_NOT_DETECTED);
 
     const climateSwitch = platformAccessory.getServiceById(Service.Switch, 'climate')!;
     expect(climateSwitch.getCharacteristic(Characteristic.On).value).toBe(true);

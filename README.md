@@ -23,7 +23,7 @@ work with those too, but only the Honda e has been verified end-to-end — see
 |---|---|---|---|
 | **Lock** | "Doors" | Door lock state; lock/unlock command | The accessory's primary service; lock/unlock control requires the vehicle's remote-lock capability |
 | **Battery** | "Battery" | State of charge, charging state, low-battery flag | Electric vehicles only. Linked to the Doors service so Home can show a battery badge alongside it |
-| **Contact Sensor** | "Charge Cable" | Whether the charge cable is plugged in | Electric vehicles only. HomeKit's contact-sensor states are always labelled "Open"/"Closed" by Apple's Home app — "Open" here means the cable is *unplugged*, not that a door is open |
+| **Contact Sensor** | "Charge Cable" | Whether the charge cable is plugged in | Electric vehicles only. HomeKit's contact-sensor states are always labelled "Open"/"Closed" by Apple's Home app — to read like the charge port door, "Open" means the cable is *plugged in* and "Closed" means it is unplugged (the door itself is not reported) |
 | **Switch** | "Climate" | Start/stop remote climate pre-conditioning | Only shown if your vehicle supports it |
 | **Switch** | "Charging" | Start/stop charging | Only shown if your vehicle supports it |
 | **Switch** | "Find My Car" | Sound the horn & flash the lights | Momentary switch, auto-resets after firing |

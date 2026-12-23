@@ -334,12 +334,19 @@ export class VehicleAccessory {
     const contact = this.accessory.getService(this.Service.ContactSensor)
       ?? this.accessory.addService(this.Service.ContactSensor, name);
     contact.setCharacteristic(this.Characteristic.Name, name);
-    contact.getCharacteristic(this.Characteristic.ContactSensorState).onGet(() =>
-      this.lastStatus?.plugStatus === 'connected'
-        ? this.Characteristic.ContactSensorState.CONTACT_DETECTED
-        : this.Characteristic.ContactSensorState.CONTACT_NOT_DETECTED,
-    );
+    contact.getCharacteristic(this.Characteristic.ContactSensorState).onGet(() => this.chargeCableState());
     this.service.chargeCable = contact;
+  }
+
+  /**
+   * Deliberately the reverse of "contact = connected": Home can only label
+   * this Open/Closed, and the owner reads that as the charge port door, so
+   * plugged in shows Open and unplugged shows Closed.
+   */
+  private chargeCableState(): number {
+    return this.lastStatus?.plugStatus === 'connected'
+      ? this.Characteristic.ContactSensorState.CONTACT_NOT_DETECTED
+      : this.Characteristic.ContactSensorState.CONTACT_DETECTED;
   }
 
   private setupClimateSwitch(): void {
@@ -506,12 +513,7 @@ export class VehicleAccessory {
       );
     }
 
-    this.service.chargeCable?.updateCharacteristic(
-      this.Characteristic.ContactSensorState,
-      status.plugStatus === 'connected'
-        ? this.Characteristic.ContactSensorState.CONTACT_DETECTED
-        : this.Characteristic.ContactSensorState.CONTACT_NOT_DETECTED,
-    );
+    this.service.chargeCable?.updateCharacteristic(this.Characteristic.ContactSensorState, this.chargeCableState());
 
     if (this.service.climateSwitch) {
       const climateValue = this.climateOn();
@@ -550,7 +552,7 @@ export class VehicleAccessory {
   }
 
   /**
-   * An unrecognised wording makes Charge Cable show Open even when the cable
+   * An unrecognised wording makes Charge Cable show Closed even when the cable
    * is in, so say so — once per wording, not on every poll. "unknown" is a
    * value Honda really sends, not an unrecognised one.
    */
@@ -560,7 +562,7 @@ export class VehicleAccessory {
       return;
     }
     this.lastUnrecognisedPlugStatus = raw;
-    this.log.warn('%s: Honda reported an unrecognised charge cable status "%s"; Charge Cable will show Open', this.logLabel, raw);
+    this.log.warn('%s: Honda reported an unrecognised charge cable status "%s"; Charge Cable will show Closed', this.logLabel, raw);
   }
 
   private assertCommandOk(result: CommandResult): void {
