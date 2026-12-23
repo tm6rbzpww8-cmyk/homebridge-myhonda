@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file.
 
 _Nothing yet._
 
+## [1.0.3] - 2026-12-23
+
+- Fixed controls springing back in the Home app while Honda was still working on a command. A tap is
+  now answered within about a second and the command finishes in the background: the lock shows
+  "Locking…"/"Unlocking…" until Honda confirms, and Climate/Charging stay where they were put. If the
+  command fails later, the control goes back and the log says why. Still one Honda command per tap.
+
 ## [1.0.2] - 2026-12-20
 
 - Added a per-vehicle "Ignore this vehicle" setting (`vehicles[].ignore`). An ignored car is not

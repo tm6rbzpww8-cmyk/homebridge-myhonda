@@ -165,6 +165,19 @@ export class RemoteCommandGuard<T> {
     }
   }
 
+  /** The target of the command Honda is still working on, if any. Read-only: never dispatches anything. */
+  get pendingTarget(): T | undefined {
+    return this.inFlight?.target;
+  }
+
+  /**
+   * The target Honda confirmed within the last `settleMs`, if any. Unlike
+   * `effective()`, this is available even when no poll has succeeded yet.
+   */
+  get confirmedTarget(): T | undefined {
+    return Date.now() - this.desiredAt < this.settleMs ? this.desired : undefined;
+  }
+
   /**
    * The value to treat as authoritative for a HomeKit read/poll refresh:
    * normally whatever polling last reported (`polled`), except within

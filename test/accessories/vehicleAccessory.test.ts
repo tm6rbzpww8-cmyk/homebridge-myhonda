@@ -889,6 +889,166 @@ describe('VehicleAccessory Horn/Find My Car command repetition (same guard, mome
   });
 });
 
+describe('VehicleAccessory buttons springing back while Honda is still working (regression for live report, v1.0.3)', () => {
+  // Reported live: a tapped control sprang back to its old position, then
+  // jumped to the intended one much later. The write handler waited for
+  // Honda's confirmation (up to 90s) before answering HomeKit, which gives
+  // up after about 10s, and reads/polls in between reported the old state.
+  const HOMEKIT_PATIENCE_MS = 5000;
+  const SECURED = Characteristic.LockTargetState.SECURED;
+  const UNSECURED = Characteristic.LockTargetState.UNSECURED;
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  /** Performs a HomeKit write and reports whether it was answered within HomeKit's patience. */
+  async function tap(characteristic: Characteristic, value: boolean | number): Promise<{ answered: boolean }> {
+    const result = { answered: false };
+    characteristic.handleSetRequest(value, undefined as any).then(() => {
+      result.answered = true;
+    }, () => undefined);
+    await jest.advanceTimersByTimeAsync(HOMEKIT_PATIENCE_MS);
+    return result;
+  }
+
+  const switches = [
+    { subtype: 'climate', method: 'startClimate' as const, off: { climateActive: false } },
+    { subtype: 'charging', method: 'startCharging' as const, off: { chargeStatus: 'stopped' as const } },
+  ];
+
+  describe.each(switches)('$subtype switch', ({ subtype, method, off }) => {
+    function setup(withStatus = true) {
+      const command = deferred<CommandResult>();
+      const client = fakeClient({ [method]: jest.fn().mockReturnValue(command.promise) });
+      const built = buildAccessory(makeVehicle({}, FULL_CAPS), client);
+      if (withStatus) {
+        built.accessory.applyStatus(evStatus(off));
+      }
+      const on = built.platformAccessory.getServiceById(Service.Switch, subtype)!.getCharacteristic(Characteristic.On);
+      return { ...built, command, client, on };
+    }
+
+    it('answers HomeKit promptly and stays put through reads and stale polls until Honda confirms', async () => {
+      const { accessory, command, client, on } = setup();
+
+      expect((await tap(on, true)).answered).toBe(true);
+      accessory.applyStatus(evStatus(off));
+      expect(on.value).toBe(true);
+      expect(await on.handleGetRequest()).toBe(true);
+
+      command.resolve({ outcome: 'success' });
+      await jest.advanceTimersByTimeAsync(100);
+      accessory.applyStatus(evStatus(off));
+      expect(on.value).toBe(true);
+      expect(client[method]).toHaveBeenCalledTimes(1);
+    });
+
+    it('goes back, logs why, and sends nothing further when Honda times out later', async () => {
+      const { command, client, on, log } = setup();
+
+      expect((await tap(on, true)).answered).toBe(true);
+      expect(on.value).toBe(true);
+
+      command.reject(new HondaVehicleUnreachableError());
+      await jest.advanceTimersByTimeAsync(100);
+      expect(on.value).toBe(false);
+      expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('timed out'), expect.anything(), expect.anything());
+
+      await tap(on, true);
+      expect(on.value).toBe(false);
+      expect(client[method]).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not spring back on a late confirmation when no status poll has succeeded yet', async () => {
+      const { command, on } = setup(false);
+
+      expect((await tap(on, true)).answered).toBe(true);
+      command.resolve({ outcome: 'success' });
+      await jest.advanceTimersByTimeAsync(100);
+
+      expect(on.value).toBe(true);
+      expect(await on.handleGetRequest()).toBe(true);
+    });
+  });
+
+  function setupLock() {
+    const command = deferred<CommandResult>();
+    const client = fakeClient({ lockDoors: jest.fn().mockReturnValue(command.promise) });
+    const built = buildAccessory(makeVehicle({}, FULL_CAPS), client);
+    built.accessory.applyStatus(evStatus({ doorsLocked: false }));
+    const lock = built.platformAccessory.getService(Service.LockMechanism)!;
+    return {
+      ...built,
+      command,
+      client,
+      target: lock.getCharacteristic(Characteristic.LockTargetState),
+      current: lock.getCharacteristic(Characteristic.LockCurrentState),
+    };
+  }
+
+  it('lock: shows "Locking" (target locked, current still unlocked) and never claims locked before Honda confirms', async () => {
+    const { accessory, command, client, target, current } = setupLock();
+
+    expect((await tap(target, SECURED)).answered).toBe(true);
+    accessory.applyStatus(evStatus({ doorsLocked: false }));
+    expect(target.value).toBe(SECURED);
+    expect(await target.handleGetRequest()).toBe(SECURED);
+    expect(current.value).toBe(Characteristic.LockCurrentState.UNSECURED);
+    expect(await current.handleGetRequest()).toBe(Characteristic.LockCurrentState.UNSECURED);
+
+    command.resolve({ outcome: 'success' });
+    await jest.advanceTimersByTimeAsync(100);
+    expect(target.value).toBe(SECURED);
+    expect(current.value).toBe(Characteristic.LockCurrentState.SECURED);
+    expect(client.lockDoors).toHaveBeenCalledTimes(1);
+  });
+
+  it('lock: returns to unlocked when Honda reports the command failed later', async () => {
+    const { command, client, target, current } = setupLock();
+
+    expect((await tap(target, SECURED)).answered).toBe(true);
+    command.resolve({ outcome: 'failed', reason: 'nope' });
+    await jest.advanceTimersByTimeAsync(100);
+
+    expect(target.value).toBe(UNSECURED);
+    expect(current.value).toBe(Characteristic.LockCurrentState.UNSECURED);
+    expect(client.lockDoors).toHaveBeenCalledTimes(1);
+    expect(client.unlockDoors).not.toHaveBeenCalled();
+  });
+
+  it('lock: an earlier command failing does not undo a newer tap that is still running', async () => {
+    const { command, client, target } = setupLock();
+    const unlock = deferred<CommandResult>();
+    (client.unlockDoors as jest.Mock).mockReturnValue(unlock.promise);
+
+    await tap(target, SECURED);
+    await tap(target, UNSECURED);
+    command.reject(new HondaVehicleUnreachableError());
+    await jest.advanceTimersByTimeAsync(100);
+    expect(target.value).toBe(UNSECURED);
+
+    unlock.resolve({ outcome: 'success' });
+    await jest.advanceTimersByTimeAsync(100);
+    expect(target.value).toBe(UNSECURED);
+    expect(client.lockDoors).toHaveBeenCalledTimes(1);
+    expect(client.unlockDoors).toHaveBeenCalledTimes(1);
+  });
+
+  it('horn: answers promptly, stays on while the command runs, then resets', async () => {
+    const command = deferred<CommandResult>();
+    const client = fakeClient({ honkAndFlash: jest.fn().mockReturnValue(command.promise) });
+    const { platformAccessory } = buildAccessory(makeVehicle({}, FULL_CAPS), client);
+    const on = platformAccessory.getServiceById(Service.Switch, 'horn')!.getCharacteristic(Characteristic.On);
+
+    expect((await tap(on, true)).answered).toBe(true);
+    expect(await on.handleGetRequest()).toBe(true);
+    command.resolve({ outcome: 'success' });
+    await jest.advanceTimersByTimeAsync(1500);
+    expect(on.value).toBe(false);
+    expect(client.honkAndFlash).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('VehicleAccessory HomeKit service naming', () => {
   // Regression coverage for the "every tile just shows the vehicle name"
   // issue: each service's Name characteristic must be a short, distinct

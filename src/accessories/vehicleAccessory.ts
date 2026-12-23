@@ -75,6 +75,16 @@ const HORN_SWITCH_RESET_DELAY_MS = 1000;
  */
 const COMMAND_SETTLE_MS = 2 * 60_000;
 
+/**
+ * How long a HomeKit write waits for Honda before it is answered anyway and
+ * the command is left to finish in the background. Honda can take up to 90s
+ * but HomeKit gives up after about 10s and springs the control back, so this
+ * must stay well below that. It is not zero so that an immediate failure
+ * (unsupported command, Honda refusing the request, a repeat of a command
+ * that just failed) is still reported to HomeKit as a real error.
+ */
+const COMMAND_ACKNOWLEDGE_MS = 1000;
+
 function resolveOptions(base: VehicleAccessoryOptions, override?: VehicleOverrideConfig): VehicleAccessoryOptions {
   if (!override) {
     return base;
@@ -114,9 +124,10 @@ export class VehicleAccessory {
   private readonly climateGuard: RemoteCommandGuard<boolean>;
   private readonly chargeGuard: RemoteCommandGuard<boolean>;
   // The horn/lights trigger is a momentary action, not a persisted vehicle
-  // state HomeKit mirrors from polling (its On characteristic always reads
-  // back false — see setupHornSwitch()), so this guard only ever needs its
-  // in-flight/retry-after-failure de-duplication, never effective().
+  // state HomeKit mirrors from polling (its On characteristic reads back
+  // false unless a honk is in flight — see setupHornSwitch()), so this guard
+  // only ever needs its in-flight/retry-after-failure de-duplication, never
+  // effective().
   private readonly hornGuard: RemoteCommandGuard<boolean>;
 
   constructor(
@@ -217,31 +228,31 @@ export class VehicleAccessory {
           throw this.notSupportedError();
         }
         const targetLocked = value === this.Characteristic.LockTargetState.SECURED;
-        try {
-          await this.lockGuard.run(targetLocked, async () => {
-            this.log.info('%s: %s doors', this.logLabel, targetLocked ? 'Locking' : 'Unlocking');
-            const result = targetLocked
-              ? await this.client.lockDoors(this.vin, this.vehicle)
-              : await this.client.unlockDoors(this.vin, this.vehicle);
-            this.assertCommandOk(result);
-          });
+        const command = this.lockGuard.run(targetLocked, async () => {
+          this.log.info('%s: %s doors', this.logLabel, targetLocked ? 'Locking' : 'Unlocking');
+          const result = targetLocked
+            ? await this.client.lockDoors(this.vin, this.vehicle)
+            : await this.client.unlockDoors(this.vin, this.vehicle);
+          this.assertCommandOk(result);
+        });
+        await this.acknowledgePromptly(command, 'lock/unlock', () => {
           lock.updateCharacteristic(this.Characteristic.LockCurrentState, this.lockCurrentState());
           lock.updateCharacteristic(this.Characteristic.LockTargetState, this.lockTargetState());
-        } catch (err) {
-          this.handleCommandError(err, 'lock/unlock');
-        }
+        });
       });
 
     this.service.lock = lock;
   }
 
   /**
-   * The door-lock state to treat as authoritative for LockCurrentState and
-   * LockTargetState — see `lockGuard`/RemoteCommandGuard for why this isn't
-   * simply `lastStatus.doorsLocked`.
+   * The door-lock state to treat as authoritative for LockCurrentState —
+   * see `lockGuard`/RemoteCommandGuard for why this isn't simply
+   * `lastStatus.doorsLocked`. A command still in flight is deliberately not
+   * reflected here: only LockTargetState follows it, so Home shows
+   * "Locking…" and never claims "Locked" before Honda confirms.
    */
   private effectiveDoorsLocked(): boolean | undefined {
-    return this.lockGuard.effective(this.lastStatus?.doorsLocked);
+    return this.lockGuard.confirmedTarget ?? this.lockGuard.effective(this.lastStatus?.doorsLocked);
   }
 
   /**
@@ -267,11 +278,12 @@ export class VehicleAccessory {
    * supplied illegal value: number 3 exceeded maximum of 1", logged the
    * moment Home queried this characteristic before the first status poll
    * had completed. Default to SECURED (the safer assumption for a
-   * vehicle) until real data arrives; once it has, this always mirrors
-   * the real doorsLocked state, same as lockCurrentState().
+   * vehicle) until real data arrives; once it has, this mirrors the real
+   * doorsLocked state, same as lockCurrentState(), except while a command
+   * is in flight, when it holds that command's target.
    */
   private lockTargetState(): number {
-    const locked = this.effectiveDoorsLocked();
+    const locked = this.lockGuard.pendingTarget ?? this.effectiveDoorsLocked();
     if (locked === undefined) {
       return this.Characteristic.LockTargetState.SECURED;
     }
@@ -339,33 +351,34 @@ export class VehicleAccessory {
       .onSet(async (value) => {
         const target = Boolean(value);
         this.log.debug('%s: Climate onSet invoked from HomeKit, requested target=%s', this.logLabel, target);
-        try {
-          await this.climateGuard.run(target, async () => {
-            this.log.info('%s: turning climate control %s', this.logLabel, target ? 'on' : 'off');
-            const result = target
-              ? await this.client.startClimate(this.vin, this.vehicle)
-              : await this.client.stopClimate(this.vin, this.vehicle);
-            this.assertCommandOk(result);
-          });
+        const command = this.climateGuard.run(target, async () => {
+          this.log.info('%s: turning climate control %s', this.logLabel, target ? 'on' : 'off');
+          const result = target
+            ? await this.client.startClimate(this.vin, this.vehicle)
+            : await this.client.stopClimate(this.vin, this.vehicle);
+          this.assertCommandOk(result);
+        });
+        await this.acknowledgePromptly(command, 'climate control', () => {
           sw.updateCharacteristic(this.Characteristic.On, this.climateOn());
-        } catch (err) {
-          this.handleCommandError(err, 'climate control');
-        }
+        });
       });
     this.service.climateSwitch = sw;
   }
 
   /** Authoritative Climate On/Off value — see `climateGuard`/RemoteCommandGuard. */
   private climateOn(): boolean {
-    if (!this.lastStatus) {
-      return false;
-    }
-    const value = this.climateGuard.effective(this.lastStatus.climateActive) ?? false;
-    this.log.debug(
-      '%s: Climate effective() polled=%s -> effective=%s',
-      this.logLabel, this.lastStatus.climateActive, value,
-    );
+    const polled = this.lastStatus?.climateActive;
+    const value = this.switchOn(this.climateGuard, polled);
+    this.log.debug('%s: Climate effective() polled=%s -> effective=%s', this.logLabel, polled, value);
     return value;
+  }
+
+  /**
+   * A switch has no "working on it" state, so while a command is in flight
+   * it shows that command's target; otherwise the confirmed or polled state.
+   */
+  private switchOn(guard: RemoteCommandGuard<boolean>, polled: boolean | undefined): boolean {
+    return guard.pendingTarget ?? guard.confirmedTarget ?? guard.effective(polled) ?? false;
   }
 
   private setupChargeSwitch(): void {
@@ -377,28 +390,23 @@ export class VehicleAccessory {
       .onGet(() => this.chargeOn())
       .onSet(async (value) => {
         const target = Boolean(value);
-        try {
-          await this.chargeGuard.run(target, async () => {
-            this.log.info('%s: turning charging %s', this.logLabel, target ? 'on' : 'off');
-            const result = target
-              ? await this.client.startCharging(this.vin, this.vehicle)
-              : await this.client.stopCharging(this.vin, this.vehicle);
-            this.assertCommandOk(result);
-          });
+        const command = this.chargeGuard.run(target, async () => {
+          this.log.info('%s: turning charging %s', this.logLabel, target ? 'on' : 'off');
+          const result = target
+            ? await this.client.startCharging(this.vin, this.vehicle)
+            : await this.client.stopCharging(this.vin, this.vehicle);
+          this.assertCommandOk(result);
+        });
+        await this.acknowledgePromptly(command, 'charge control', () => {
           sw.updateCharacteristic(this.Characteristic.On, this.chargeOn());
-        } catch (err) {
-          this.handleCommandError(err, 'charge control');
-        }
+        });
       });
     this.service.chargeSwitch = sw;
   }
 
   /** Authoritative Charging On/Off value — see `chargeGuard`/RemoteCommandGuard. */
   private chargeOn(): boolean {
-    if (!this.lastStatus) {
-      return false;
-    }
-    return this.chargeGuard.effective(this.lastStatus.chargeStatus === 'charging') ?? false;
+    return this.switchOn(this.chargeGuard, this.lastStatus && this.lastStatus.chargeStatus === 'charging');
   }
 
   private setupHornSwitch(): void {
@@ -408,7 +416,7 @@ export class VehicleAccessory {
     sw.setCharacteristic(this.Characteristic.Name, name);
     const onCharacteristic = sw.getCharacteristic(this.Characteristic.On);
     onCharacteristic
-      .onGet(() => false)
+      .onGet(() => this.hornGuard.pendingTarget ?? false)
       .onSet(async (value) => {
         if (!value) {
           return;
@@ -417,17 +425,16 @@ export class VehicleAccessory {
         // command" — de-duplicating on a constant `true` target means a
         // retried/duplicate "on" write while one honk is still in flight
         // reuses that same command instead of honking again.
-        try {
-          await this.hornGuard.run(true, async () => {
-            this.log.info('%s: sounding horn & flashing lights', this.logLabel);
-            const result = await this.client.honkAndFlash(this.vin, this.vehicle);
-            this.assertCommandOk(result);
-          });
-        } catch (err) {
-          this.handleCommandError(err, 'horn & lights');
-        } finally {
+        const command = this.hornGuard.run(true, async () => {
+          this.log.info('%s: sounding horn & flashing lights', this.logLabel);
+          const result = await this.client.honkAndFlash(this.vin, this.vehicle);
+          this.assertCommandOk(result);
+        });
+        const resetSwitch = () => {
           setTimeout(() => onCharacteristic.updateValue(false), HORN_SWITCH_RESET_DELAY_MS);
-        }
+        };
+        command.then(resetSwitch, resetSwitch);
+        await this.acknowledgePromptly(command, 'horn & lights');
       });
     this.service.hornSwitch = sw;
   }
@@ -545,6 +552,39 @@ export class VehicleAccessory {
 
   private notSupportedError(): Error {
     return new this.api.hap.HapStatusError(this.api.hap.HAPStatus.RESOURCE_DOES_NOT_EXIST);
+  }
+
+  /**
+   * Answers a HomeKit write within COMMAND_ACKNOWLEDGE_MS while `command`
+   * (already sent, exactly once, by a RemoteCommandGuard) carries on. If it
+   * settles in time the write reports the real result; otherwise the write
+   * succeeds and `refresh` corrects the characteristics once Honda answers.
+   * A failure is always logged, but after the write has been answered there
+   * is no way to show it in Home other than by moving the control back.
+   */
+  private async acknowledgePromptly(command: Promise<void>, action: string, refresh: () => void = () => undefined): Promise<void> {
+    const outcome = command.catch((err) => this.handleCommandError(err, action));
+
+    let timer: NodeJS.Timeout | undefined;
+    const stillRunning = new Promise<'still-running'>((resolve) => {
+      timer = setTimeout(() => resolve('still-running'), COMMAND_ACKNOWLEDGE_MS);
+    });
+    try {
+      if (await Promise.race([outcome, stillRunning]) !== 'still-running') {
+        refresh();
+        return;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+
+    // setImmediate: if Honda answers at the very moment the write is being
+    // acknowledged, HomeKit stores the written value first and `refresh`
+    // must come after it, not before.
+    const refreshSoon = () => {
+      setImmediate(refresh);
+    };
+    outcome.then(refreshSoon, refreshSoon);
   }
 
   private handleCommandError(err: unknown, action: string): never {

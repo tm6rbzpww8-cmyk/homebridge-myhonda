@@ -132,8 +132,9 @@ detect it, request a fresh verification email automatically, and log the same in
   corresponding HomeKit service simply won't appear rather than silently failing.
 - Commands that need to reach the car (lock, climate, charge, horn) can take several seconds to
   tens of seconds, and will occasionally time out if the vehicle is asleep or out of cellular
-  coverage — HomeKit will show a "No Response"-style timeout in that case rather than a false
-  success.
+  coverage. The Home app is answered within about a second while the command carries on: the lock
+  shows "Locking…"/"Unlocking…" until Honda confirms, and switches stay where you put them. If the
+  command then fails, the control goes back to its previous state and the Homebridge log says why.
 - Fresh (`wakeVehicleOnPoll: true`) status refreshes wake the car's telematics control unit,
   which uses 12V battery power. Frequent polling with this enabled on a car that sits for long
   periods (e.g. at an airport) is not recommended.
